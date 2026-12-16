@@ -4,8 +4,6 @@ An AI-driven web-application penetration-testing framework where a **Neo4j prope
 
 Instead of a flat list of endpoints, the framework builds a **flow-grounded attack surface**: *what the app is → what leads to what → what could be attacked*, then emits ranked, evidence-backed vulnerability hypotheses with concrete test plans.
 
-> ⚠️ **Authorized testing only.** Run this against targets you own or have explicit written permission to test.
-
 ---
 
 ## The three stages
