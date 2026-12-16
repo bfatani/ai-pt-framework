@@ -1,0 +1,21 @@
+# --- secrets (never commit real credentials) ---
+.env
+
+# --- run output / target data (regenerated per run, target-specific) ---
+runs/
+evidence/
+recon-test-targets/
+
+# --- python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- local tooling / generated artifacts ---
+.mcp.json
+attack-surface-map.html
+
+# --- OS ---
+.DS_Store
