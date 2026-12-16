@@ -1,60 +1,80 @@
 # How AI-PT Works (for humans)
 
-This is the plain-language explanation. For the user-facing run instructions, see the [README](../README.md); for the technical spec, see [AGENTS.md](../AGENTS.md).
+This explains, in plain language, **what each stage does and how it does it**. For run instructions, see the [README](../README.md); for the technical spec, see [AGENTS.md](../AGENTS.md).
 
 ## The big idea
 
-A good penetration tester doesn't just fire random attacks. They first **understand the application** — its pages, what you can click, what each action *does* behind the scenes, what data it touches, and who's allowed to do what. Then they reason about *where* to attack.
+A penetration tester's first job isn't attacking — it's **understanding the app**. What pages exist? What can you click? What does each click *do* behind the scenes? What data does it touch? Who's allowed to do what?
 
-This framework automates that "understand first" step. It builds a **living map of the application** (stored in a graph database) and then has an AI **reason over that map** to propose attacks.
+This tool automates that understanding, writes it into a **graph** (a network of boxes and arrows), and then has an AI **reason over that graph** to propose attacks. It runs three stages in sequence, and every stage reads and writes the same graph — so each one builds on the last.
 
-Think of it as a **whiteboard that fills itself in**: pages, actions, backend calls, data, and access rules get drawn as boxes and arrows, and then an analyst studies that whiteboard to say *"here's where I'd try something."*
+---
 
-## The four stages
+## Stage 1 — Mapping: "what is this app?"
 
-### 1. Mapping — "what is this app?"
+### What it does
+Produces a map of the application: its *features* (things a user can do — "Login", "Search", "Checkout"), its *data entities* ("User", "Order", "Payment"), and the *hosts* it runs on.
 
-A crawler visits the app like a real browser, reads every page, and collects:
-- **links** (what you can click),
-- **forms** (where you can type),
-- **JavaScript** (what the page calls in the background).
+### How it does it
+1. **Crawls** the app like a real browser (it renders JavaScript, so single-page apps work). From every page it collects:
+   - links (what you can click → the *navigation*),
+   - forms (where you can type → the *actions*),
+   - JavaScript (what the page calls in the background → the *backend calls*).
+2. An **AI reads that crawl** and names the features and entities, linking them to the pages/endpoints it actually saw. If the AI claims a feature exists but the crawler never saw evidence for it, the claim is **dropped** — nothing is hallucinated into the map.
+3. It connects things: *"Login" navigates to "Two-factor", "Checkout" triggers `POST /rest/basket/checkout`*, *"Cart" writes the "Basket item" entity*, and *the frontend calls the backend on `api.example.com`*.
 
-Then an AI reads that crawl and names the *features* ("Login", "Checkout", "Search") and the *data entities* ("User", "Order", "Payment"). This becomes the map.
+The result is a **map of what leads to what**, not a flat list.
 
-### 2. Recon — "what's under the hood?"
+---
 
-The framework probes every discovered endpoint and records the technical facts:
-- does it exist, what does it return, what parameters does it accept,
-- **is my input echoed back** (a reflection — a tell-tale sign of XSS),
-- **is my input stored** (a persistence sink — a sign of stored attacks),
-- does it leak secrets (passwords, keys, tokens).
+## Stage 2 — Recon: "what's under the hood?"
 
-This turns "here's a list of URLs" into "here's the *attack surface*."
+### What it does
+Turns the map's endpoints into an **attack surface** — the technical facts an attacker cares about.
 
-### 3. Threat modeling — "what could go wrong?"
+### How it does it
+For every endpoint it:
+1. **Probes** it (GET/POST/PUT/…) and records what comes back: does it exist, what status, what content type. Dead routes are thrown away.
+2. **Finds the parameters** it accepts — from the URL, the form fields, the JavaScript, and by asking the AI to infer them.
+3. **Checks who can reach it** (anonymous? a logged-in role?) by probing with and without credentials.
+4. **Detects sinks** — where *your input* ends up:
+   - **Reflection**: it sends a unique harmless marker and checks if that marker is echoed back. If it is, that's a reflected-XSS / injection candidate.
+   - **Storage**: if a parameter is written to a data entity, that's a stored-XSS / second-order-injection candidate.
+5. **Scans for leaked secrets** (private keys, API keys, JWTs, hardcoded passwords) in responses.
+6. **Finds hidden API backends** — cross-origin hosts the frontend talks to, then enumerates common API paths under them.
 
-An AI walks the map **class by class** through a catalog of ~40 attack types — SQL injection, XSS, SSRF, prototype pollution, request smuggling, broken access control, business-logic flaws, and more. For each, it asks: *is this plausible here?* If yes, it writes down:
+---
 
-- a **hypothesis** (what might be wrong),
-- a **test** (the exact request to try),
-- a **baseline** (a harmless control request),
-- **what result would confirm it**.
+## Stage 3 — Threat model: "what could go wrong?"
 
-The output is a ranked list of *hypotheses*, each with a ready-to-run experiment.
+### What it does
+Walks the whole map and, for each feature, decides **which of ~40 attack types are plausible**, then writes a concrete *test plan* for each.
 
-### 4. Director — "where do we focus next?"
+### How it does it
+1. It actively probes a little more (does input reflect? does a single-quote trigger a database error? does a shell echo come back?) to learn how the app *behaves*.
+2. It reads the fingerprint (framework, backend, content types, security headers) to judge what's *possible* — Node.js makes prototype pollution plausible, a proxy makes request smuggling plausible, a PDF/URL feature makes SSRF plausible.
+3. An **AI reasons class-by-class** through a catalog of ~40 attack types — SQL injection, XSS, SSRF, SSTI, XXE, prototype pollution, request smuggling, broken access control, business logic, and more. For each it asks *"is this plausible here?"* and, if so, writes:
+   - a **hypothesis** (what might be wrong),
+   - a **test** (the exact request to try),
+   - a **baseline** (a harmless control request),
+   - **what result would confirm it**.
+4. Duplicates are merged and labels are normalized, so the output is a clean, ranked list of hypotheses rather than a pile of overlapping guesses.
 
-A final AI reads the whole map and decides the highest-value next move — e.g. *"the unauthenticated `POST /api/users` accepts a `role` field, so privilege escalation is the top target."*
+The output is a list of **leads**, each ready to be tested — not yet proven.
 
-## What the output looks like
+---
 
-For one run against [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) (a deliberately vulnerable app):
+## How it all fits together
 
-- **224 endpoints** discovered, **426 parameters**.
-- **14 reflected** params (XSS candidates) and **87 stored** params (persistence candidates).
-- **387 findings** across **32 categories** — from "Broken Access Control" (55) down to rare ones like "Prototype Pollution" and "Web Cache Poisoning".
+Every stage writes to the same graph, so:
 
-Each finding is a *lead*, not a verdict. The framework tells you **where to look and how to test it**; the final "is this actually exploitable?" step (the *exploit agent*) is the next stage.
+```
+mapping        →  Feature, Entity, Host, and the flow edges (what → what)
+recon          →  Endpoint, Parameter, and the sink edges (where input flows)
+threat-model   →  Finding (a ranked hypothesis per plausible attack, with a test plan)
+```
+
+That's why the tool is a *pentester's brain*: it doesn't just dump a list — it holds the **relationships** between what the app is, what it does, and what could be attacked.
 
 ## What it's good at — and what it can't do
 
@@ -65,4 +85,4 @@ Each finding is a *lead*, not a verdict. The framework tells you **where to look
 - See things the browser can't see — server-side logic, backend infrastructure, or vulnerable *libraries* (those need other tools).
 - Test stateful, multi-step attacks (login *then* act) unless you give it credentials.
 
-That's by design: this is the *reconnaissance and reasoning* half. The *exploitation and confirmation* half is the next stage.
+That's by design: this is the *reconnaissance and reasoning* half. The *exploitation and confirmation* half is a separate, future stage.

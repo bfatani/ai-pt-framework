@@ -8,11 +8,11 @@ Instead of a flat list of endpoints, the framework builds a **flow-grounded atta
 
 ---
 
-## Architecture — four stages
+## The three stages
 
 ```
-mapping  →  recon  →  threat-model  →  director
-  (map)      (surface)   (hypotheses)    (next step)
+mapping  →  recon  →  threat-model
+  (map)      (surface)   (hypotheses)
 ```
 
 | Stage | What it does | Output |
@@ -20,7 +20,6 @@ mapping  →  recon  →  threat-model  →  director
 | **mapping** | Crawls the app, then an LLM builds the map | `Feature`, `Entity`, `Host` nodes + flow edges |
 | **recon** | Discovers + probes endpoints, params, sinks, secrets | `Endpoint`, `Parameter` nodes, `REFLECTED_IN` / `STORED_IN` edges |
 | **threat-model** | Reasons over the **full 39-class threat taxonomy** per feature | `Finding` nodes (hypothesis + test plan) |
-| **director** | Reads the graph, decides the next attack focus | a plan (`continue`/`stop` + focus areas) |
 
 All stages read and write the **same Neo4j graph** — it is the single source of truth.
 
@@ -40,7 +39,7 @@ All stages read and write the **same Neo4j graph** — it is the single source o
 ## Setup
 
 ```bash
-git clone <this-repo> && cd <this-repo>
+git clone https://github.com/bfatani/ai-pt-framework && cd ai-pt-framework
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium          # for JS-rendered crawling
@@ -57,7 +56,7 @@ OPENROUTER_MODEL=anthropic/claude-sonnet-5-5   # any OpenRouter model id
 
 ---
 
-## Run it — step by step
+## Run it
 
 ### 1. Start Neo4j
 ```bash
@@ -69,20 +68,13 @@ docker start neo4j     # or: docker run -d ... (above)
 python3 run.py http://localhost:3000 --run-id=my-first-run
 ```
 
-That runs **mapping → recon → threat-model → director** end to end. Progress and per-stage summaries are printed to the console.
+That runs **mapping → recon → threat-model** end to end. Progress and per-stage summaries are printed to the console.
 
-Optional flags:
+Authenticated testing (grey-box) — repeatable for multiple roles:
 ```bash
-# authenticated testing (grey-box) — repeatable for multiple roles
 python3 run.py http://target --run-id=run2 \
   --role=admin --header="Authorization: Bearer <token>" \
   --role=user  --cookie="session=..."
-```
-
-### 3. Or run stages individually
-```bash
-python3 run_map.py    http://localhost:3000      # mapping only
-python3 run_recon.py  http://localhost:3000      # recon only (needs a map)
 ```
 
 ---
@@ -91,9 +83,8 @@ python3 run_recon.py  http://localhost:3000      # recon only (needs a map)
 
 ```
 runs/<run-id>/
-  manifest.json   ← per-stage results + director plan
+  manifest.json   ← per-stage results
   map.json        ← full feature/entity map (raw LLM output)
-docs/full-map.png ← rendered app map (example)
 ```
 
 And the **graph itself** in Neo4j Browser — `http://localhost:7474`:
@@ -112,54 +103,14 @@ ORDER BY f.confidence DESC
 
 ---
 
-## Example results — OWASP Juice Shop
-
-Full run against a local [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) (`docker run -p 3000:3000 bkimminich/juice-shop`):
-
-### Recon results
-| Metric | Value |
-|---|---|
-| Endpoints discovered | 224 |
-| Parameters | 426 |
-| Reflected params (XSS sinks) | 14 |
-| Stored params (persistence sinks) | 87 |
-| Secret-leaking endpoints | 3 |
-
-### Threat-model results — 387 findings, 32 categories
-```
-55  Broken Access Control        9  HTTP Verb Tampering
-50  Stored Input (unconfirmed)   8  Privilege Escalation
-32  Business Logic               7  Brute Force / Rate Limiting
-31  Sensitive Data Exposure      6  Directory Traversal
-27  Verbose Errors               5  HTTP Parameter Pollution
-22  Reflected XSS                4  SSRF · Cryptographic Weakness
-21  Missing Security Headers     3  Session Mgmt · Cache Poisoning · Open Redirect
-19  CSRF                        2  JWT · Insecure Cookies · CORS · Arbitrary File Write
-18  Mass Assignment             1  Command Injection · File Upload · Host Header
-16  SQL Injection
-15  Security Misconfiguration
-12  Stored XSS
-```
-Confidence: 134 high / 193 med / 60 low. Each finding carries a `test`, `baseline`, and `confirm_if`.
-
-### The full map
-
-![Application map](docs/full-map.png)
-
-The **director** then correctly prioritized the next steps: unauthenticated write endpoints (`POST /api/users` role-param mass-assignment, `PUT /api/products/{id}`), case-variant authz bypass (`/api/Addresss` vs `/api/addresss`), and `/ftp/` directory traversal.
-
----
-
 ## Project layout
 
 ```
 mapper/          the framework (observe, agent, recon, threat, …)
 gateway/         LLM client (OpenRouter / OpenAI-compatible)
-run.py           orchestrator (mapping → recon → threat-model → director)
-run_map.py       mapping only
-run_recon.py     recon only
-docs/            full-map.png + HOW_IT_WORKS.md
-AGENTS.md        technical spec for AI agents
+run.py           orchestrator (mapping → recon → threat-model)
+requirements.txt
 ```
 
-See **[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)** for a human explanation of *how* it works, and **[AGENTS.md](AGENTS.md)** for the detailed technical/AI-facing spec.
+- **How it works** (for humans): [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)
+- **Technical spec** (for AI agents): [AGENTS.md](AGENTS.md)
